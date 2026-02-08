@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VendorFlow Master | Enterprise Suite</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+</head>
+<body class="bg-slate-50 text-slate-900 font-sans flex h-screen overflow-hidden">
+
+    <aside id="main-sidebar" class="w-64 bg-slate-900 text-slate-300 flex flex-col shadow-2xl z-50 transition-all">
+        <div class="p-6 border-b border-slate-800 flex flex-col gap-2">
+            <h1 class="text-xl font-black text-white tracking-tighter uppercase">VendorFlow <span class="text-indigo-500 text-xs">Admin</span></h1>
+        </div>
+        <nav class="flex-1 overflow-y-auto p-4 space-y-1">
+            <button onclick="showTab('projects')" class="tab-btn active w-full text-left px-3 py-2 rounded-lg text-sm font-medium flex items-center gap-3">📂 Active Tasks</button>
+            <button onclick="showTab('finance')" class="tab-btn w-full text-left px-3 py-2 rounded-lg text-sm font-medium flex items-center gap-3">💰 Earnings & Payouts</button>
+            <button onclick="showTab('sop')" class="tab-btn w-full text-left px-3 py-2 rounded-lg text-sm font-medium flex items-center gap-3">📘 Resource Hub</button>
+            <div class="pt-10">
+                <button onclick="exportToExcel()" class="w-full bg-emerald-600 text-white px-3 py-2 rounded-lg text-xs font-bold uppercase hover:bg-emerald-700">📊 Generate Multi-Sheet Report</button>
+            </div>
+        </nav>
+    </aside>
+
+    <main class="flex-1 flex flex-col overflow-hidden">
+        <header class="bg-white border-b border-slate-200 px-8 py-4 flex justify-between items-center shadow-sm">
+            <h2 id="tab-title" class="text-lg font-bold text-slate-800 uppercase tracking-tight">Active Tasks</h2>
+            <div id="admin-actions" class="flex gap-3">
+                <input type="text" id="global-search" oninput="renderAll()" placeholder="Search..." class="border rounded-lg px-3 py-1.5 text-xs focus:ring-2 focus:ring-indigo-500 outline-none">
+                <button onclick="toggleModal()" class="bg-indigo-600 text-white px-4 py-1.5 rounded-lg text-xs font-bold hover:bg-indigo-700 shadow-md">+ ASSIGN</button>
+            </div>
+        </header>
+
+        <section id="content-viewport" class="flex-1 overflow-y-auto p-8 bg-slate-50">
+            </section>
+    </main>
+
+    <div id="modal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[100]">
+        <div class="bg-white rounded-2xl w-full max-w-md p-8 shadow-2xl">
+            <h2 class="text-xl font-bold mb-4">New Assignment</h2>
+            <form id="project-form" class="grid grid-cols-2 gap-3">
+                <input type="text" id="p-name" placeholder="Project Name" class="col-span-2 border rounded-lg p-2.5 text-sm" required>
+                <input type="text" id="p-vendor" placeholder="Vendor Name (A, B, C)" class="border rounded-lg p-2.5 text-sm" required>
+                <input type="number" id="p-cost" placeholder="Task Cost (₹)" class="border rounded-lg p-2.5 text-sm" required>
+                <input type="datetime-local" id="p-deadline" class="border rounded-lg p-2.5 text-sm" required>
+                <input type="url" id="p-link" placeholder="Assets Folder Link" class="col-span-2 border rounded-lg p-2.5 text-sm">
+                <div class="col-span-2 flex gap-2 mt-4">
+                    <button type="button" onclick="toggleModal()" class="flex-1 py-2.5 border rounded-lg text-sm font-bold">Cancel</button>
+                    <button type="submit" class="flex-1 bg-indigo-600 text-white py-2.5 rounded-lg text-sm font-bold">Assign Task</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        const firebaseConfig = {
+            apiKey: "AIzaSyCwAgdMQcaX91d98IGRZEmUcaD-54lqdDw",
+            authDomain: "webapp-97f44.firebaseapp.com",
+            projectId: "webapp-97f44",
+            storageBucket: "webapp-97f44.firebasestorage.app",
+            messagingSenderId: "907600719303",
+            appId: "1:907600719303:web:afa1d010eb867d652a3de2",
+            databaseURL: "https://webapp-97f44-default-rtdb.asia-southeast1.firebasedatabase.app" 
+        };
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.database();
+        let allData = {};
+        let currentTab = 'projects';
+        
+        // --- VIEW SECURITY LOGIC ---
+        // Check if URL has ?view=vendor
+        const urlParams = new URLSearchParams(window.location.search);
+        const isVendorView = urlParams.get('view') === 'vendor';
+
+        if(isVendorView) {
+            document.getElementById('main-sidebar').style.display = 'none';
+            document.getElementById('admin-actions').style.display = 'none';
+            document.getElementById('tab-title').innerText = "Vendor Work Portal";
+        }
+
+        function showTab(tabId) {
+            currentTab = tabId;
+            renderAll();
+        }
+
+        function toggleModal() { document.getElementById('modal').classList.toggle('hidden'); }
+
+        document.getElementById('project-form').onsubmit = function(e) {
+            e.preventDefault();
+            const data = {
+                projectName: document.getElementById('p-name').value,
+                vendorName: document.getElementById('p-vendor').value.toUpperCase(),
+                cost: parseFloat(document.getElementById('p-cost').value),
+                expectedDelivery: document.getElementById('p-deadline').value,
+                assetLink: document.getElementById('p-link').value || "",
+                status: "Ongoing",
+                paymentStatus: "Unpaid",
+                timestamp: Date.now()
+            };
+            db.ref('projects').push(data).then(() => { toggleModal(); this.reset(); });
+        };
+
+        function renderAll() {
+            const viewport = document.getElementById('content-viewport');
+            const search = document.getElementById('global-search').value.toLowerCase();
+            viewport.innerHTML = '';
+            
+            const projects = allData ? Object.keys(allData).map(k => ({...allData[k], key: k}))
+                             .filter(p => p.projectName.toLowerCase().includes(search) || p.vendorName.toLowerCase().includes(search)) : [];
+
+            if(currentTab === 'projects') {
+                const grid = document.createElement('div');
+                grid.className = 'grid grid-cols-1 md:grid-cols-3 gap-6';
+                projects.forEach(p => {
+                    grid.innerHTML += `
+                        <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                            <div class="flex justify-between mb-4">
+                                <h3 class="font-bold text-slate-800 text-sm uppercase">${p.projectName}</h3>
+                                <span class="text-[9px] px-2 py-1 rounded bg-indigo-50 text-indigo-600 font-black uppercase">${p.status}</span>
+                            </div>
+                            <p class="text-[10px] font-black text-slate-400 uppercase">Vendor: ${p.vendorName}</p>
+                            <div class="my-4 p-3 bg-slate-50 rounded-xl flex items-center justify-center">
+                                ${p.assetLink ? `<a href="${p.assetLink}" target="_blank" class="text-xs font-bold text-indigo-600">🔗 VIEW ASSETS</a>` : '<span class="text-xs text-slate-300">No Link</span>'}
+                            </div>
+                            <div class="flex justify-between items-center pt-4 border-t border-slate-100">
+                                ${!isVendorView ? `<button onclick="db.ref('projects/${p.key}').remove()" class="text-[10px] text-red-400 font-bold uppercase">Delete</button>` : '<span></span>'}
+                                <select onchange="db.ref('projects/${p.key}').update({status: this.value})" class="text-[10px] font-bold bg-transparent outline-none cursor-pointer uppercase">
+                                    <option value="Ongoing" ${p.status==='Ongoing'?'selected':''}>Ongoing</option>
+                                    <option value="Completed" ${p.status==='Completed'?'selected':''}>Completed</option>
+                                </select>
+                            </div>
+                        </div>`;
+                });
+                viewport.appendChild(grid);
+            }
+
+            if(currentTab === 'finance') {
+                const financeGrid = document.createElement('div');
+                financeGrid.className = 'grid grid-cols-1 md:grid-cols-3 gap-6';
+                const stats = {};
+                projects.forEach(p => {
+                    if(!stats[p.vendorName]) stats[p.vendorName] = { earnings: 0, pending: 0 };
+                    if(p.paymentStatus === 'Paid') stats[p.vendorName].earnings += p.cost;
+                    else stats[p.vendorName].pending += p.cost;
+                });
+                Object.keys(stats).forEach(v => {
+                    financeGrid.innerHTML += `
+                        <div class="bg-white p-6 rounded-2xl shadow-md border-t-4 border-indigo-500">
+                            <p class="text-xs font-black text-slate-400 uppercase">Vendor ${v}</p>
+                            <h4 class="text-2xl font-black text-slate-800 mt-2">₹${stats[v].earnings + stats[v].pending}</h4>
+                            <div class="flex justify-between mt-4 text-[10px] font-bold">
+                                <span class="text-emerald-500">PAID: ₹${stats[v].earnings}</span>
+                                <span class="text-amber-500">PENDING: ₹${stats[v].pending}</span>
+                            </div>
+                        </div>`;
+                });
+                viewport.appendChild(financeGrid);
+            }
+        }
+
+        // --- MULTI-SHEET EXCEL ENGINE ---
+        function exportToExcel() {
+            if(!allData) return;
+            const wb = XLSX.utils.book_new();
+            
+            // 1. Master Sheet
+            const master = Object.values(allData).map(p => ({
+                "Project": p.projectName, "Vendor": p.vendorName, "Cost": p.cost, "Status": p.status, "Deadline": p.expectedDelivery
+            }));
+            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(master), "Monthly Summary");
+
+            // 2. Separate Vendor Sheets
+            const vendors = [...new Set(Object.values(allData).map(p => p.vendorName))];
+            vendors.forEach(v => {
+                const vendorData = Object.values(allData).filter(p => p.vendorName === v).map(p => ({
+                    "Project": p.projectName, "Cost": p.cost, "Status": p.status, "Link": p.assetLink
+                }));
+                XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(vendorData), `Vendor_${v}`);
+            });
+
+            XLSX.writeFile(wb, `VendorFlow_MultiSheet_Audit.xlsx`);
+        }
+
+        db.ref('projects').on('value', snap => { allData = snap.val(); renderAll(); });
+    </script>
+</body>
+</html>
